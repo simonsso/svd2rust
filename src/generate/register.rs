@@ -333,6 +333,7 @@ pub fn render_register_mod(
                 rpath,
                 index,
                 config,
+                &rty,
             )?;
         }
     } else if !access.can_read() || register.read_action.is_some() {
@@ -619,6 +620,7 @@ pub fn fields(
     rpath: &RegisterPath,
     index: &Index,
     config: &Config,
+    rty: &Ident,
 ) -> Result<(TokenStream, TokenStream, u64, u64)> {
     let mut r_impl_items = TokenStream::new();
     let mut w_impl_items = TokenStream::new();
@@ -831,6 +833,20 @@ pub fn fields(
                                     rv,
                                     config,
                                 );
+                                // Also generate field value constants for direct write/modify operations
+                                let field_name_ident = field_accessor(&name, config, span);
+                                let mut all_variants = variants.clone();
+                                all_variants.push(def.clone());
+                                add_field_value_constants(
+                                    mod_items,
+                                    &field_name_ident,
+                                    &all_variants,
+                                    offset,
+                                    width,
+                                    &fty,
+                                    config,
+                                    rty,
+                                );
                                 has_reserved_variant = false;
                             } else {
                                 add_from_variants(
@@ -841,6 +857,18 @@ pub fn fields(
                                     &description,
                                     rv,
                                     config,
+                                );
+                                // Also generate field value constants for direct write/modify operations
+                                let field_name_ident = field_accessor(&name, config, span);
+                                add_field_value_constants(
+                                    mod_items,
+                                    &field_name_ident,
+                                    &variants,
+                                    offset,
+                                    width,
+                                    &fty,
+                                    config,
+                                    rty,
                                 );
                                 has_reserved_variant = evs.values.len() != (1 << width);
                             }
@@ -1174,6 +1202,33 @@ pub fn fields(
                                     rv,
                                     config,
                                 );
+                                // Also generate field value constants for direct write/modify operations
+                                let field_name_ident = field_accessor(&name, config, span);
+                                add_field_value_constants(
+                                    mod_items,
+                                    &field_name_ident,
+                                    &variants,
+                                    offset,
+                                    width,
+                                    &fty,
+                                    config,
+                                    rty,
+                                );
+                            }
+                        } else {
+                            // Even if we reuse the read enum, generate field value constants
+                            if !variants.is_empty() {
+                                let field_name_ident = field_accessor(&name, config, span);
+                                add_field_value_constants(
+                                    mod_items,
+                                    &field_name_ident,
+                                    &variants,
+                                    offset,
+                                    width,
+                                    &fty,
+                                    config,
+                                    rty,
+                                );
                             }
                         }
 
@@ -1418,6 +1473,7 @@ impl Safety {
     }
 }
 
+#[derive(Clone)]
 struct Variant {
     doc: String,
     pc: Ident,
@@ -1520,6 +1576,56 @@ fn add_with_no_variants(
         mod_items.extend(quote! {
             impl crate::FieldSpec for #pc {
                 type Ux = #fty;
+            }
+        });
+    }
+}
+
+/// Generate field value constants that can be used directly in write/modify operations.
+/// For example, generates constants like BS1::SET = 1u32 << offset.
+fn add_field_value_constants(
+    mod_items: &mut TokenStream,
+    field_name: &Ident,
+    variants: &[Variant],
+    offset: u64,
+    _width: u32,
+    _fty: &Ident,
+    _config: &Config,
+    rty: &Ident,
+) {
+    let _span = Span::call_site();
+
+    // Generate a module with constants for each variant
+    let mut constants = TokenStream::new();
+
+    for v in variants {
+        let variant_name = &v.sc;
+        let value = unsuffixed(v.value);
+        let offset_lit = unsuffixed(offset);
+
+        // Generate the shifted value as a constant using the register type
+        // e.g., pub const SET: u32 = 1 << 0;
+        let shifted_value = if offset > 0 {
+            quote! { #value << #offset_lit }
+        } else {
+            quote! { #value }
+        };
+
+        let doc = util::respace(&format!("{}: {}", v.value, v.doc));
+        let doc = util::escape_special_chars(&doc);
+
+        constants.extend(quote! {
+            #[doc = #doc]
+            pub const #variant_name: #rty = #shifted_value;
+        });
+    }
+
+    if !constants.is_empty() {
+        mod_items.extend(quote! {
+            #[doc = "Field value constants"]
+            pub mod #field_name {
+                use super::super::*;
+                #constants
             }
         });
     }

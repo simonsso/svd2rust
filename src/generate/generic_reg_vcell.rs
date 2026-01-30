@@ -88,6 +88,19 @@ impl<REG: Resettable + Writable> Reg<REG> {
         value
     }
 
+    /// Writes a value directly to a `Writable` register.
+    ///
+    /// This method accepts a register value directly without a closure.
+    /// Field constants can be OR'd together.
+    ///
+    /// ```ignore
+    /// periph.reg.write(FIELD1::VALUE | FIELD2::VALUE);
+    /// ```
+    #[inline(always)]
+    pub fn write_value(&self, value: REG::Ux) {
+        self.register.set(value);
+    }
+
     /// Writes bits to a `Writable` register and produce a value.
     ///
     /// You can write raw bits into a register:
@@ -226,6 +239,22 @@ impl<REG: Readable + Writable> Reg<REG> {
         .bits;
         self.register.set(value);
         value
+    }
+
+    /// Modifies the contents of the register by reading and then writing it
+    /// with a direct value.
+    ///
+    /// This performs a read-modify-write operation by ORing the value with
+    /// the current register contents. This is suitable for setting bits.
+    /// For multi-bit fields, you may need to clear bits first or use write_value.
+    ///
+    /// ```ignore
+    /// periph.reg.modify_value(FIELD1::SET | FIELD2::SET);
+    /// ```
+    #[inline(always)]
+    pub fn modify_value(&self, value: REG::Ux) {
+        let bits = self.register.get();
+        self.register.set(bits | value);
     }
 
     /// Modifies the contents of the register by reading and then writing it
